@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReAct Agent Trace Viewer</title>
+<style>
+  :root {
+    --bg: #0c1017;
+    --panel: #141a24;
+    --panel-2: #192130;
+    --line: #263042;
+    --text: #e8edf5;
+    --muted: #8b98ae;
+    --accent: #3b82f6;
+    --thought: #7aa2f7;
+    --action: #e0af68;
+    --obs: #9ece6a;
+    --refl: #bb9af7;
+    --err: #f7768e;
+    --final: #73daca;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 14px/1.55 system-ui, -apple-system, Segoe UI, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  .shell {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 20px 18px 60px;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+  h1 { font-size: 22px; margin: 0 0 2px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0; font-size: 13.5px; }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--action); }
+  .dot.ok { background: var(--obs); }
+
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 920px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .panel h2 {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin: 0 0 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  textarea {
+    width: 100%;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font: inherit;
+    min-height: 76px;
+    resize: vertical;
+    outline: none;
+  }
+  textarea:focus { border-color: var(--accent); }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 12px;
+    flex-wrap: wrap;
+  }
+  button {
+    background: var(--accent);
+    color: #fff;
+    border: 0;
+    border-radius: 8px;
+    padding: 9px 20px;
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+    transition: opacity 0.15s, border-color 0.15s, background 0.15s;
+  }
+  button:hover:not(:disabled) { opacity: 0.92; }
+  button:disabled { opacity: 0.5; cursor: wait; }
+  .btn-ghost {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    padding: 5px 10px;
+    font-size: 12px;
+    border-radius: 7px;
+  }
+  .btn-ghost:hover:not(:disabled) { color: var(--text); border-color: var(--muted); }
+  .btn-ghost.active { color: var(--text); border-color: var(--accent); background: rgba(59,130,246,0.14); }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .chip {
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    color: var(--text);
+    padding: 4px 10px;
+    font-size: 12px;
+    border-radius: 999px;
+    font-weight: 400;
+  }
+  .chip:hover { border-color: var(--accent); }
+  .chip.active { border-color: var(--accent); background: rgba(59,130,246,0.18); }
+  .chip.cat-failure { border-color: rgba(247,118,142,0.45); }
+  .chip.cat-guard { border-color: rgba(224,175,104,0.45); }
+
+  .summary {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .summary-left { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .badge {
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-weight: 700;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: #0c1017;
+  }
+  .badge.success { background: var(--final); }
+  .badge.max_steps, .badge.failed { background: var(--action); }
+  .badge.error { background: var(--err); }
+
+  .filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+
+  .step {
+    border-left: 4px solid var(--line);
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    border-radius: 0 10px 10px 0;
+    padding: 10px 14px;
+    margin-bottom: 10px;
+  }
+  .step .head {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-bottom: 5px;
+  }
+  .step .body {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: var(--mono);
+    font-size: 13px;
+  }
+  .thought { border-left-color: var(--thought); } .thought .head { color: var(--thought); }
+  .action { border-left-color: var(--action); } .action .head { color: var(--action); }
+  .observation { border-left-color: var(--obs); } .observation .head { color: var(--obs); }
+  .reflection { border-left-color: var(--refl); } .reflection .head { color: var(--refl); }
+  .step.error, .observation.is-error { border-left-color: var(--err); }
+  .step.error .head, .observation.is-error .head { color: var(--err); }
+  .final { border-left-color: var(--final); background: #132224; } .final .head { color: var(--final); }
+  .final .body { font-family: inherit; font-size: 15px; }
+  .meta { color: var(--muted); font-weight: 400; text-transform: none; letter-spacing: 0; }
+
+  .answer-box {
+    background: #102124;
+    border: 1px solid rgba(115,218,202,0.35);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+  }
+  .answer-box.not-ok { background: #231820; border-color: rgba(247,118,142,0.35); }
+  .answer-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--final); margin-bottom: 4px; font-weight: 600; }
+  .answer-box.not-ok .answer-label { color: var(--err); }
+
+  .tool-item {
+    border: 1px solid var(--line);
+    background: var(--bg);
+    border-radius: 8px;
+    padding: 9px 10px;
+    margin-bottom: 8px;
+  }
+  .tool-item:last-child { margin-bottom: 0; }
+  .tool-name { font-family: var(--mono); color: var(--action); font-size: 12.5px; font-weight: 600; }
+  .tool-desc { font-size: 12px; color: var(--muted); margin: 3px 0 0; }
+
+  .history-list { max-height: 440px; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; }
+  .hist-item {
+    text-align: left;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px 10px;
+    color: var(--text);
+    cursor: pointer;
+    width: 100%;
+    font-weight: 400;
+  }
+  .hist-item:hover { border-color: var(--accent); }
+  .hist-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 3px; font-size: 11px; color: var(--muted); }
+  .hist-q { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .empty { font-size: 12.5px; color: var(--muted); margin: 0; }
+  .hint { font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div>
+      <h1>ReAct Agent Trace Viewer</h1>
+      <p class="sub">Ask any math, weather, or currency question — every reasoning step is shown below.</p>
+    </div>
+    <div id="statusPill" class="status-pill"><span id="statusDot" class="dot"></span><span id="statusText">Checking…</span></div>
+  </header>
+
+  <div class="layout">
+    <main>
+      <div class="panel">
+        <textarea id="q" placeholder="Ask a question, e.g. What is 25 USD in PKR and what is the weather in Lahore?"></textarea>
+        <div class="actions">
+          <button id="run">Run agent</button>
+          <span class="hint">Or click an example demo below to run it instantly (offline)</span>
+        </div>
+        <div id="examples" class="chips"></div>
+      </div>
+
+      <div id="out"></div>
+    </main>
+
+    <aside>
+      <div class="panel">
+        <h2>Available Tools</h2>
+        <div id="tools"><p class="empty">Loading…</p></div>
+      </div>
+
+      <div class="panel">
+        <h2>
+          <span>Run History</span>
+          <button id="clearHistory" class="btn-ghost" title="Clear log">Clear</button>
+        </h2>
+        <div id="history" class="history-list"><p class="empty">No runs yet.</p></div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let scenarioId = null;
+let scenarioSteps = null;
+let lastResult = null;
+let activeFilter = 'all';
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+$('q').oninput = () => {
+  scenarioId = null;
+  scenarioSteps = null;
+  highlightChip(null);
+};
+
+$('q').addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') $('run').click();
+});
+
+function highlightChip(id) {
+  document.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.id === id));
+}
+
+async function loadStatus() {
+  try {
+    const s = await fetch('/api/status').then(r => r.json());
+    if (s.api_configured) {
+      $('statusDot').classList.add('ok');
+      $('statusText').textContent = `Ready · ${s.default_model}`;
+    } else {
+      $('statusText').textContent = 'Demo mode (no API key)';
+    }
+  } catch {
+    $('statusText').textContent = 'Status unavailable';
+  }
+}
+
+async function loadTools() {
+  try {
+    const list = await fetch('/api/tools').then(r => r.json());
+    const box = $('tools');
+    box.replaceChildren();
+    list.forEach(t => {
+      const item = el('div', 'tool-item');
+      item.append(
+        el('div', 'tool-name', t.name),
+        el('div', 'tool-desc', t.description),
+      );
+      box.appendChild(item);
+    });
+  } catch {
+    $('tools').replaceChildren(el('p', 'empty', 'Could not load tools.'));
+  }
+}
+
+async function loadScenarios() {
+  const list = await fetch('/api/scenarios').then(r => r.json());
+  const box = $('examples');
+  box.replaceChildren();
+  list.forEach(s => {
+    const b = el('button', `chip cat-${s.category || 'success'}`, s.label);
+    b.dataset.id = s.id;
+    b.onclick = () => {
+      $('q').value = s.question;
+      scenarioId = s.id;
+      scenarioSteps = s.max_steps || 8;
+      highlightChip(s.id);
+      runAgent();
+    };
+    box.appendChild(b);
+  });
+}
+
+async function loadHistory() {
+  try {
+    const runs = await fetch('/api/runs?limit=25').then(r => r.json());
+    const box = $('history');
+    box.replaceChildren();
+    if (!runs.length) {
+      box.appendChild(el('p', 'empty', 'No runs yet.'));
+      return;
+    }
+    runs.forEach(r => {
+      const btn = el('button', 'hist-item');
+      const top = el('div', 'hist-top');
+      top.append(
+        el('span', 'badge ' + r.status, (r.status || 'unknown').toUpperCase()),
+        el('span', '', `${r.iterations} it · ${r.reflections} refl · ${r.duration_ms}ms`),
+      );
+      btn.append(top, el('div', 'hist-q', r.question || '(empty)'));
+      btn.onclick = () => {
+        activeFilter = 'all';
+        render(r);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      };
+      box.appendChild(btn);
+    });
+  } catch {
+    $('history').replaceChildren(el('p', 'empty', 'Could not load history.'));
+  }
+}
+
+function render(res) {
+  lastResult = res;
+  const out = $('out');
+  out.replaceChildren();
+
+  const sum = el('div', 'summary');
+  const left = el('div', 'summary-left');
+  left.append(
+    el('span', 'badge ' + res.status, res.status.toUpperCase()),
+    el('span', '', `run ${res.run_id}`),
+    el('span', '', `${res.iterations} iter`),
+    el('span', '', `${res.reflections} reflection(s)`),
+    el('span', '', `${res.duration_ms} ms`),
+  );
+  const copyBtn = el('button', 'btn-ghost', 'Copy JSON');
+  copyBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(res, null, 2));
+      copyBtn.textContent = 'Copied!';
+      setTimeout(() => { copyBtn.textContent = 'Copy JSON'; }, 1200);
+    } catch {
+      copyBtn.textContent = 'Copy failed';
+    }
+  };
+  sum.append(left, copyBtn);
+  out.appendChild(sum);
+
+  const ansBox = el('div', 'answer-box' + (res.status === 'success' ? '' : ' not-ok'));
+  ansBox.append(
+    el('div', 'answer-label', res.status === 'success' ? 'Final Answer' : 'Run Outcome'),
+    el('div', '', res.answer),
+  );
+  out.appendChild(ansBox);
+
+  const counts = { all: res.steps.length };
+  res.steps.forEach(s => { counts[s.kind] = (counts[s.kind] || 0) + 1; });
+  const filters = el('div', 'filters');
+  ['all', 'thought', 'action', 'observation', 'reflection', 'error', 'final'].forEach(k => {
+    if (k !== 'all' && !counts[k]) return;
+    const b = el('button', 'btn-ghost' + (activeFilter === k ? ' active' : ''), `${k} (${counts[k]})`);
+    b.onclick = () => { activeFilter = k; render(lastResult); };
+    filters.appendChild(b);
+  });
+  out.appendChild(filters);
+
+  res.steps
+    .filter(s => activeFilter === 'all' || s.kind === activeFilter)
+    .forEach(s => {
+      const card = el('div', 'step ' + s.kind + (s.is_error && s.kind === 'observation' ? ' is-error' : ''));
+      const head = el('div', 'head');
+      head.append(
+        el('span', '', `#${s.n} · ${s.kind}` + (s.tool && s.kind !== 'action' ? ` · ${s.tool}` : '') + (s.is_error ? ' · error' : '')),
+        el('span', 'meta', `iter ${s.iteration} · ${s.elapsed_ms} ms`),
+      );
+      card.append(head, el('div', 'body', s.content));
+      out.appendChild(card);
+    });
+}
+
+async function runAgent() {
+  const question = $('q').value.trim();
+  if (!question) { $('q').focus(); return; }
+  const btn = $('run');
+  btn.disabled = true;
+  btn.textContent = 'Running…';
+  const payload = {
+    question,
+    backend: scenarioId ? 'demo' : 'api',
+    scenario: scenarioId,
+    max_steps: scenarioId ? (scenarioSteps || 8) : 8,
+  };
+  try {
+    const r = await fetch('/api/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await r.json();
+    if (!r.ok) {
+      $('out').replaceChildren(el('div', 'step error', data.error || 'Request failed'));
+    } else {
+      activeFilter = 'all';
+      render(data);
+      loadHistory();
+    }
+  } catch (e) {
+    $('out').replaceChildren(el('div', 'step error', 'Network error: ' + e));
+  }
+  btn.disabled = false;
+  btn.textContent = 'Run agent';
+}
+
+$('run').onclick = runAgent;
+
+$('clearHistory').onclick = async () => {
+  await fetch('/api/runs', { method: 'DELETE' });
+  loadHistory();
+};
+
+loadStatus();
+loadTools();
+loadScenarios();
+loadHistory();
+</script>
+</body>
+</html>
